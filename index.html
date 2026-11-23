@@ -39,6 +39,9 @@ input:focus{outline:2px solid var(--red);outline-offset:1px;border-color:transpa
 main{padding:24px 32px;display:grid;grid-template-columns:minmax(0,1200px);justify-content:center;align-content:center;gap:12px 0;min-height:0}
 .stage{display:grid;grid-template-columns:minmax(0,1fr) 220px;gap:24px;align-items:start}
 .qr{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;display:grid;gap:10px;justify-items:center;text-align:center}
+.qr[hidden]{display:none}
+.stage:has(.qr[hidden]){grid-template-columns:minmax(0,1fr)}
+.btns{display:flex;gap:10px}
 .qr h3{font-size:15px}
 .qr img{width:100%;aspect-ratio:1;image-rendering:pixelated;background:#fff}
 .qr p{font-size:12px;line-height:1.5;color:var(--ink2)}
@@ -70,7 +73,7 @@ button:disabled{background:var(--line);color:var(--ink2);cursor:not-allowed}
   <div class="full">
     <div class="kicker">TMS · E-Card</div>
     <h1>電子名片產生器</h1>
-    <p class="lead">填入同仁資料，右邊會即時套進公司名片範本。下載名片和 QR 碼，交給同仁就完成了。</p>
+    <p class="lead">填入同仁資料，右邊會即時套進公司名片範本。填好後按「下載名片」和「產生 QR 碼」，交給同仁就完成了。</p>
   </div>
   <label>中文姓名<input type="text" name="name" required maxlength="8"></label>
   <label><span>英文姓名<small>選填</small></span><input type="text" name="en" maxlength="30"></label>
@@ -90,16 +93,19 @@ button:disabled{background:var(--line);color:var(--ink2);cursor:not-allowed}
 <main>
   <div class="cap">
     <h2>名片預覽</h2>
-    <button type="button" id="dlBack" disabled>下載名片</button>
+    <div class="btns">
+      <button type="button" class="ghost" id="showQr" disabled>產生 QR 碼</button>
+      <button type="button" id="dlBack" disabled>下載名片</button>
+    </div>
   </div>
   <div class="stage">
     <canvas id="back"></canvas>
-    <div class="qr">
+    <div class="qr" id="qrBox" hidden>
       <h3>名片 QR 碼</h3>
       <img id="qrImg" alt="名片 QR 碼">
       <p>對方用手機相機掃描，就會打開你的名片，可以存圖、直接撥號或寄信。</p>
       <p class="warn" id="qrWarn" hidden>名片網頁還沒上線，現在掃了打不開，只能先看樣子。</p>
-      <button type="button" class="ghost" id="dlQr" disabled>下載 QR 碼</button>
+      <button type="button" class="ghost" id="dlQr">下載 QR 碼</button>
     </div>
   </div>
 </main>
@@ -2533,7 +2539,8 @@ function draw() {
   document.getElementById("domainLabel").textContent = "@" + DEFAULTS.domain;
   const ok = f.checkValidity();
   document.getElementById("dlBack").disabled = !ok;
-  document.getElementById("dlQr").disabled = !ok;
+  document.getElementById("showQr").disabled = !ok;
+  if (!ok) document.getElementById("qrBox").hidden = true;
   document.getElementById("err").textContent = ok ? "" : "姓名、部門、職稱、分機、Email 帳號都要填；分機只能是數字，Email 帳號不要含 @。";
   document.getElementById("qrWarn").hidden = !!CARD_URL;
   if (ok) { qrImg.dataset.url = cardUrl(); qrImg.src = qrDataUrl(qrImg.dataset.url, 4); }
@@ -2571,6 +2578,7 @@ else {
   f.addEventListener("input", draw);
   imgBack.onload = draw;
   document.getElementById("dlBack").onclick = () => download(back, "電子名片_" + val("name"));
+  document.getElementById("showQr").onclick = () => { document.getElementById("qrBox").hidden = false; };
   document.getElementById("dlQr").onclick = () => {
     const a = document.createElement("a");
     a.href = qrDataUrl(qrImg.dataset.url, 12);
