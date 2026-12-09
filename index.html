@@ -55,6 +55,8 @@ body.view #viewer{display:grid;min-height:100vh;align-content:center;grid-templa
 #viewer canvas{width:100%;max-height:none}
 .acts{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
 .acts a{font-size:15px;font-weight:700;padding:9px 18px;border-radius:8px;background:#FCFAF9;color:var(--ink);text-decoration:none}
+.acts a.line{background:#06C755;color:#fff}
+.qr hr{width:100%;border:0;border-top:1px solid var(--line)}
 #vErr{color:#F3ECEA;text-align:center;font-size:16px}
 .cap{display:flex;justify-content:space-between;align-items:center;gap:16px}
 .cap h2{font-size:17px}
@@ -73,7 +75,7 @@ button:disabled{background:var(--line);color:var(--ink2);cursor:not-allowed}
   <div class="full">
     <div class="kicker">TMS · E-Card</div>
     <h1>電子名片產生器</h1>
-    <p class="lead">填入同仁資料，右邊會即時套進公司名片範本。填好後按「下載名片」和「產生 QR 碼」，交給同仁就完成了。</p>
+    <p class="lead">填入同仁資料，右邊會即時套進公司名片範本。填好後按「下載名片」和「產生 QR 碼／LINE 連結」，交給同仁就完成了。</p>
   </div>
   <label>中文姓名<input type="text" name="name" required maxlength="8"></label>
   <label><span>英文姓名<small>選填</small></span><input type="text" name="en" maxlength="30"></label>
@@ -94,7 +96,7 @@ button:disabled{background:var(--line);color:var(--ink2);cursor:not-allowed}
   <div class="cap">
     <h2>名片預覽</h2>
     <div class="btns">
-      <button type="button" class="ghost" id="showQr" disabled>產生 QR 碼</button>
+      <button type="button" class="ghost" id="showQr" disabled>產生 QR 碼／LINE 連結</button>
       <button type="button" id="dlBack" disabled>下載名片</button>
     </div>
   </div>
@@ -106,6 +108,11 @@ button:disabled{background:var(--line);color:var(--ink2);cursor:not-allowed}
       <p>對方用手機相機掃描，就會打開你的名片，可以存圖、直接撥號或寄信。</p>
       <p class="warn" id="qrWarn" hidden>名片網頁還沒上線，現在掃了打不開，只能先看樣子。</p>
       <button type="button" class="ghost" id="dlQr">下載 QR 碼</button>
+      <hr>
+      <h3>LINE 名片</h3>
+      <p>把連結傳給同仁。同仁在 LINE 裡點開，就能把名片卡片傳給好友。</p>
+      <p class="warn" id="lineWarn" hidden>LINE 頻道還沒設定，暫時不能產生連結。</p>
+      <button type="button" class="ghost" id="cpLine">複製 LINE 連結</button>
     </div>
   </div>
 </main>
@@ -114,6 +121,7 @@ button:disabled{background:var(--line);color:var(--ink2);cursor:not-allowed}
 <div id="viewer">
   <canvas id="vcard"></canvas>
   <div class="acts">
+    <a id="vLine" class="line" href="#" hidden>用 LINE 傳名片</a>
     <a id="vSave" href="#">存成圖片</a>
     <a id="vTel" hidden>撥打公司電話</a>
     <a id="vMob" hidden>撥打手機</a>
@@ -2441,6 +2449,9 @@ const LAT = 'Arial,' + CJK;
 
 // 名片網頁上線後，把公開網址填在這裡（例：https://card.24tms.com.tw/）。空白＝還沒上線。
 const CARD_URL = "https://jerry08100.github.io/e-card-demo/";
+// LINE Developers 建好 LIFF 後，把 LIFF ID 填在這裡（端點網址設成 CARD_URL）。空白＝LINE 名片功能關閉。
+const LIFF_ID = "";
+const HERO_RATIO = "891:125";  // line-hero.png 的寬:高，跟 build.py 的 HERO_BOX 一致
 
 const f = document.getElementById("f");
 const back = document.getElementById("back");
@@ -2455,8 +2466,10 @@ const enc = a => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.strin
 const dec = s => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), ch => ch.charCodeAt(0)));
 
 // 有 #c= 就是「對方掃碼打開」的檢視模式；網址內容是外人可改的，所以只取規定欄位、截長度
+// 從 LINE 連結打開時，#c= 會先包在 ?liff.state=… 裡（編碼過），所以解碼整串網址再找
 let VIEW = null;
-const hm = location.hash.match(/^#c=([\w-]+)$/);
+let hm = null;
+try { hm = decodeURIComponent(location.href).match(/#c=([\w-]+)/); } catch {}
 if (hm) {
   try {
     const a = JSON.parse(dec(hm[1]));
@@ -2522,10 +2535,65 @@ function render(cv) {
 }
 
 const qrImg = document.getElementById("qrImg");
-function cardUrl() {
+function cardCode() {
   const a = KEYS.map(k => val(k));
   a.push(f.elements.showFax.checked ? 1 : 0);
-  return (CARD_URL || location.href.split(/[?#]/)[0]) + "#c=" + enc(a);
+  return enc(a);
+}
+const cardUrl = (code = cardCode()) => (CARD_URL || location.href.split(/[?#]/)[0]) + "#c=" + code;
+const lineUrl = (code = cardCode()) => `https://liff.line.me/${LIFF_ID}#c=${code}`;
+const digits = s => s.replace(/[^\d]/g, "");
+const telUri = () => "tel:" + digits(DEFAULTS.tel) + (/^\d+$/.test(val("ext")) ? "," + val("ext") : "");
+
+// LINE 名片卡片（Flex Message）。按鈕只用 tel: 和 https：官方文件沒寫明 mailto 能不能用，寄信改到完整名片頁
+function flexCard(code) {
+  const t = (text, o = {}) => ({ type: "text", text, size: "sm", color: "#555555", wrap: true, ...o });
+  const btn = (label, uri, style = "link") => ({ type: "button", style, height: "sm", action: { type: "uri", label, uri },
+    ...(style === "primary" ? { color: "#D7261E" } : {}) });
+  return {
+    type: "flex", altText: val("name") + " 的名片",
+    contents: {
+      type: "bubble",
+      hero: { type: "image", url: CARD_URL + "line-hero.png", size: "full", aspectRatio: HERO_RATIO, aspectMode: "fit", backgroundColor: "#FFFFFF" },
+      body: { type: "box", layout: "vertical", spacing: "sm", contents: [
+        t(val("name"), { size: "xxl", weight: "bold", color: "#333333" }),
+        val("en") && t(val("en"), { color: "#888888" }),
+        t([val("dept"), val("unit"), val("title")].filter(Boolean).join("　")),
+        { type: "separator", margin: "md" },
+        t(DEFAULTS.co, { size: "md", weight: "bold", color: "#333333", margin: "md" }),
+        t(`TEL ${DEFAULTS.tel}` + (val("ext") ? ` ext.${val("ext")}` : "")),
+        val("mobile") && t("手機 " + val("mobile")),
+        t(`E-mail ${val("mail")}@${DEFAULTS.domain}`),
+        t(DEFAULTS.addr),
+      ].filter(Boolean) },
+      footer: { type: "box", layout: "vertical", spacing: "sm", contents: [
+        btn("撥打公司電話", telUri(), "primary"),
+        val("mobile") && btn("撥打手機", "tel:" + digits(val("mobile")), "secondary"),
+        btn("查看完整名片", cardUrl(code)),
+        btn("轉傳這張名片", lineUrl(code)),
+      ].filter(Boolean) },
+    },
+  };
+}
+
+// 在 LINE 裡打開名片：多一顆「用 LINE 傳名片」，用本人帳號傳給好友
+function setupLine(code) {
+  const s = document.createElement("script");
+  s.src = "https://static.line-scdn.net/liff/edge/2/sdk.js";
+  s.onload = () => liff.init({ liffId: LIFF_ID }).then(() => {
+    const b = document.getElementById("vLine");
+    b.hidden = false;
+    b.onclick = async e => {
+      e.preventDefault();
+      if (!liff.isLoggedIn()) return liff.login({ redirectUri: location.href });
+      if (!liff.isApiAvailable("shareTargetPicker")) return alert("這裡不能用 LINE 傳送，請在 LINE 裡打開這個連結。");
+      try {
+        const r = await liff.shareTargetPicker([flexCard(code)], { isMultiple: true });
+        if (r) b.textContent = "已傳出，可以再傳";
+      } catch (err) { alert("傳送失敗：" + (err.message || err)); }
+    };
+  }).catch(err => console.warn("LIFF 初始化失敗", err));
+  document.head.appendChild(s);
 }
 function qrDataUrl(url, cell) {
   const q = qrcode(0, "M"); q.addData(url); q.make();
@@ -2543,6 +2611,8 @@ function draw() {
   if (!ok) document.getElementById("qrBox").hidden = true;
   document.getElementById("err").textContent = ok ? "" : "姓名、部門、職稱、分機、Email 帳號都要填；分機只能是數字，Email 帳號不要含 @。";
   document.getElementById("qrWarn").hidden = !!CARD_URL;
+  document.getElementById("lineWarn").hidden = !!(LIFF_ID && CARD_URL);
+  document.getElementById("cpLine").disabled = !(LIFF_ID && CARD_URL);
   if (ok) { qrImg.dataset.url = cardUrl(); qrImg.src = qrDataUrl(qrImg.dataset.url, 4); }
   else qrImg.removeAttribute("src");
 }
@@ -2556,11 +2626,11 @@ function showViewer() {
   const go = () => { render(vcard); if (location.search.includes("export")) document.body.dataset.png = vcard.toDataURL(); };
   imgBack.complete ? go() : imgBack.onload = go;
   const link = (id, href) => { const a = document.getElementById(id); a.href = href; a.hidden = false; };
-  const digits = s => s.replace(/[^\d]/g, "");
-  link("vTel", "tel:" + digits(DEFAULTS.tel) + (/^\d+$/.test(VIEW.ext) ? "," + VIEW.ext : ""));
+  link("vTel", telUri());
   if (VIEW.mobile) link("vMob", "tel:" + digits(VIEW.mobile));
   if (/^[\w.\-]+$/.test(VIEW.mail)) link("vMail", "mailto:" + VIEW.mail + "@" + DEFAULTS.domain);
   document.getElementById("vSave").onclick = e => { e.preventDefault(); download(vcard, "名片_" + VIEW.name); };
+  if (LIFF_ID && CARD_URL && !location.search.includes("export")) setupLine(hm[1]);
 }
 
 function download(cv, name) {
@@ -2584,6 +2654,11 @@ else {
     a.href = qrDataUrl(qrImg.dataset.url, 12);
     a.download = "名片QR碼_" + val("name") + ".png";
     a.click();
+  };
+  document.getElementById("cpLine").onclick = e => {
+    const u = lineUrl(), b = e.target;
+    navigator.clipboard.writeText(u).then(() => { b.textContent = "已複製"; setTimeout(() => b.textContent = "複製 LINE 連結", 1500); },
+      () => prompt("請複製這個連結：", u));
   };
   draw();
 }
